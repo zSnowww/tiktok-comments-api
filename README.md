@@ -1,0 +1,116 @@
+# tiktok-comments-api
+
+API HTTP para extraer **todos los comentarios y respuestas** de un video público
+de TikTok, en JSON o CSV. FastAPI, arquitectura por capas, providers
+intercambiables. Detalle de diseño y ruta de escalado en
+[`docs/architecture.md`](docs/architecture.md).
+
+## Por qué no la API oficial
+TikTok no ofrece una API pública para leer comentarios de videos ajenos: la
+**Research API** es solo para investigadores académicos/sin fines de lucro
+aprobados, y la **Display/Business API** solo lee comentarios de cuentas que
+autorizaron tu app. Esto usa dos motores no oficiales:
+
+1. **`tiktokapi` (gratis, default)** — Chromium headless + librería
+   [TikTokApi](https://github.com/davidteather/tiktok-api); pagina comentarios
+   y respuestas hasta agotar. Funciona mejor desde IP residencial.
+2. **`apify` (respaldo pago)** — actor `clockworks/tiktok-comments-scraper`,
+   ~US$0.00125 por comentario. Solo si defines `APIFY_TOKEN`; con
+   `backend=auto` entra solo cuando el motor gratis es bloqueado.
+
+> Extraer datos automatizadamente va contra los Términos de TikTok. Úsalo con
+> moderación, sobre videos públicos, y no publiques listas de comentaristas.
+
+## Correr con Docker (recomendado)
+```bash
+docker compose up -d --build
+curl http://localhost:8087/health
+```
+
+## Desarrollo local
+```bash
+make install     # venv + dependencias + Chromium de Playwright
+make dev         # uvicorn con reload en :8087, docs en /docs
+make test        # pytest (sin red: provider falso)
+make lint        # ruff
+```
+
+## Uso
+```bash
+# Todos los comentarios + respuestas (JSON)
+curl "http://localhost:8087/v1/comments?url=https://www.tiktok.com/@usuario/video/1234567890123456789"
+
+# CSV, solo 100, sin respuestas
+curl "http://localhost:8087/v1/comments?url=<URL>&max_comments=100&include_replies=false&format=csv" -o comentarios.csv
+
+# Videos con miles de comentarios: job en segundo plano
+curl -X POST http://localhost:8087/v1/comments -H 'Content-Type: application/json' \
+  -d '{"url":"https://vm.tiktok.com/XXXXXXX/","async":true}'
+curl http://localhost:8087/v1/jobs/<job_id>                       # estado + progreso
+curl "http://localhost:8087/v1/jobs/<job_id>/result?format=csv" -o comentarios.csv
+```
+
+Acepta URL larga, link corto `vm.tiktok.com`/`vt.tiktok.com` o el ID numérico.
+Documentación interactiva en `/docs` (OpenAPI).
+
+### Parámetros
+| Parámetro | Default | Qué hace |
+|---|---|---|
+| `url` / `video_id` | — | Video a extraer (obligatorio) |
+| `max_comments` | `0` | `0` = todos los principales que TikTok entregue |
+| `include_replies` | `true` | Trae también las respuestas de cada comentario |
+| `max_replies_per_comment` | `0` | `0` = todas las respuestas |
+| `backend` | `auto` | `auto` \| `tiktokapi` \| `apify` |
+| `format` | `json` | `json` \| `csv` |
+| `async` | `false` | Devuelve `job_id` y trabaja en segundo plano |
+| `include_raw` | `false` | Incluye el JSON crudo de TikTok en cada comentario |
+
+### Respuesta
+```json
+{
+  "video_id": "6718335390845095173",
+  "backend": "tiktokapi",
+  "total_reported_by_tiktok": 2490,
+  "count": 2513, "top_level_count": 1556, "reply_count": 957,
+  "complete": true, "took_seconds": 42.1, "warnings": [],
+  "comments": [{
+    "id": "…", "parent_id": null, "is_reply": false,
+    "text": "…", "created_at": "2026-…", "like_count": 123, "reply_count": 4,
+    "author": {"username": "…", "nickname": "…", "profile_url": "https://www.tiktok.com/@…"}
+  }]
+}
+```
+`total_reported_by_tiktok` es el contador que muestra TikTok; lo realmente
+extraíble suele diferir (borrados, filtrados, retenidos por moderación).
+
+## Configuración (entorno)
+| Variable | Default | Para qué |
+|---|---|---|
+| `PORT` / `HOST` | `8087` / `0.0.0.0` | Escucha del servidor |
+| `BIND_IP` | `0.0.0.0` | IP del host en docker compose (p. ej. tu IP de Tailscale) |
+| `API_KEY` | — | Si se define, exige header `X-API-Key`. **Ponla si expones la API.** |
+| `MS_TOKEN` | — | Cookie `msToken` de tiktok.com; reduce bloqueos, rota cada tanto |
+| `APIFY_TOKEN` | — | Activa el respaldo pago |
+| `TIKTOK_PROXY` | — | `http://user:pass@host:puerto` si tu IP está bloqueada |
+| `MAX_COMMENTS_CAP` | `50000` | Tope duro por extracción |
+| `MAX_CONCURRENT_EXTRACTIONS` | `2` | Chromium simultáneos (freno de RAM/ritmo) |
+| `EXTRACTION_TIMEOUT_SECONDS` | `1800` | Timeout total por extracción |
+
+## Si TikTok te bloquea
+Error típico: *"respuesta vacía (bloqueo anti-bot)"*. En orden:
+1. Corre la API desde tu red de casa, no desde un VPS/datacenter.
+2. Define `MS_TOKEN` con una cookie fresca.
+3. Baja el ritmo: menos videos seguidos, `MAX_CONCURRENT_EXTRACTIONS=1`.
+4. Activa `APIFY_TOKEN` como respaldo (centavos por video típico).
+
+## Estructura
+```
+src/tiktok_comments_api/
+  api/        rutas, esquemas HTTP, auth, factory de la app
+  services/   orquestación (fallback, límites) y jobs
+  providers/  tiktokapi (gratis) y apify (respaldo), tras un Protocol
+  domain/     modelos y errores, sin dependencias externas
+  utils/      resolución de URLs (anti-SSRF), export CSV
+tests/        unitarios + API con provider falso
+docs/         arquitectura y ruta de escalado
+```
