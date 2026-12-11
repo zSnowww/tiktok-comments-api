@@ -9,12 +9,14 @@ intercambiables. Detalle de diseño y ruta de escalado en
 TikTok no ofrece una API pública para leer comentarios de videos ajenos: la
 **Research API** es solo para investigadores académicos/sin fines de lucro
 aprobados, y la **Display/Business API** solo lee comentarios de cuentas que
-autorizaron tu app. Esto usa dos motores no oficiales:
+autorizaron tu app. Esto usa tres motores no oficiales:
 
-1. **`tiktokapi` (gratis, default)** — Chromium headless + librería
+1. **`tikwm` (gratis, default)** — API pública de TikWM para comentarios y
+   respuestas. Tiene límite de frecuencia y puede cambiar sin aviso.
+2. **`tiktokapi` (gratis, respaldo)** — Chromium headless + librería
    [TikTokApi](https://github.com/davidteather/tiktok-api); pagina comentarios
    y respuestas hasta agotar. Funciona mejor desde IP residencial.
-2. **`apify` (respaldo pago)** — actor `clockworks/tiktok-comments-scraper`,
+3. **`apify` (respaldo pago)** — actor `clockworks/tiktok-comments-scraper`,
    ~US$0.00125 por comentario. Solo si defines `APIFY_TOKEN`; con
    `backend=auto` entra solo cuando el motor gratis es bloqueado.
 
@@ -26,6 +28,9 @@ autorizaron tu app. Esto usa dos motores no oficiales:
 docker compose up -d --build
 curl http://localhost:8087/health
 ```
+Para activar el respaldo de Apify o un proxy, copia `.env.example` a `.env`,
+completa `APIFY_TOKEN` o `TIKTOK_PROXY` y vuelve a ejecutar `docker compose up -d`.
+El archivo `.env` debe permanecer fuera del control de versiones.
 
 ## Desarrollo local
 ```bash
@@ -53,6 +58,16 @@ curl "http://localhost:8087/v1/jobs/<job_id>/result?format=csv" -o comentarios.c
 Acepta URL larga, link corto `vm.tiktok.com`/`vt.tiktok.com` o el ID numérico.
 Documentación interactiva en `/docs` (OpenAPI).
 
+### Despliegue público
+La instancia en `abc` está disponible en [tiktok.xmls.app](https://tiktok.xmls.app/docs)
+mediante Cloudflare Tunnel. Se probaron el enlace corto
+`https://vt.tiktok.com/ZSGjRsTrd/` y el enlace largo del mismo video con la
+extracción JSON y CSV. El CSV de esa prueba se puede descargar desde
+[`/exports/7717447722831187220.csv`](https://tiktok.xmls.app/exports/7717447722831187220.csv).
+Para publicar otro CSV, guárdalo como `exports/<video_id>.csv` en el servidor;
+la ruta `GET /exports/<video_id>.csv` lo sirve directamente. La carpeta
+`exports/` queda fuera de Git y de la imagen Docker.
+
 ### Parámetros
 | Parámetro | Default | Qué hace |
 |---|---|---|
@@ -60,7 +75,7 @@ Documentación interactiva en `/docs` (OpenAPI).
 | `max_comments` | `0` | `0` = todos los principales que TikTok entregue |
 | `include_replies` | `true` | Trae también las respuestas de cada comentario |
 | `max_replies_per_comment` | `0` | `0` = todas las respuestas |
-| `backend` | `auto` | `auto` \| `tiktokapi` \| `apify` |
+| `backend` | `auto` | `auto` \| `tikwm` \| `tiktokapi` \| `apify` |
 | `format` | `json` | `json` \| `csv` |
 | `async` | `false` | Devuelve `job_id` y trabaja en segundo plano |
 | `include_raw` | `false` | Incluye el JSON crudo de TikTok en cada comentario |
@@ -69,7 +84,7 @@ Documentación interactiva en `/docs` (OpenAPI).
 ```json
 {
   "video_id": "6718335390845095173",
-  "backend": "tiktokapi",
+  "backend": "tikwm",
   "total_reported_by_tiktok": 2490,
   "count": 2513, "top_level_count": 1556, "reply_count": 957,
   "complete": true, "took_seconds": 42.1, "warnings": [],
@@ -87,7 +102,7 @@ extraíble suele diferir (borrados, filtrados, retenidos por moderación).
 | Variable | Default | Para qué |
 |---|---|---|
 | `PORT` / `HOST` | `8087` / `0.0.0.0` | Escucha del servidor |
-| `BIND_IP` | `0.0.0.0` | IP del host en docker compose (p. ej. tu IP de Tailscale) |
+| `BIND_IP` | `127.0.0.1` | IP del host en docker compose; cambia a tu IP de Tailscale si necesitas acceso por tailnet |
 | `API_KEY` | — | Si se define, exige header `X-API-Key`. **Ponla si expones la API.** |
 | `MS_TOKEN` | — | Cookie `msToken` de tiktok.com; reduce bloqueos, rota cada tanto |
 | `APIFY_TOKEN` | — | Activa el respaldo pago |
@@ -108,7 +123,7 @@ Error típico: *"respuesta vacía (bloqueo anti-bot)"*. En orden:
 src/tiktok_comments_api/
   api/        rutas, esquemas HTTP, auth, factory de la app
   services/   orquestación (fallback, límites) y jobs
-  providers/  tiktokapi (gratis) y apify (respaldo), tras un Protocol
+  providers/  tikwm, tiktokapi y apify, tras un Protocol
   domain/     modelos y errores, sin dependencias externas
   utils/      resolución de URLs (anti-SSRF), export CSV
 tests/        unitarios + API con provider falso

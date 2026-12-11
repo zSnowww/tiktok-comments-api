@@ -46,6 +46,7 @@ class TikTokApiProvider:
                     *, progress: ProgressCallback) -> ProviderResult:
         try:
             from TikTokApi import TikTokApi
+            from TikTokApi.tiktok import stealth_async
         except ImportError as exc:  # pragma: no cover - dependencia declarada
             raise ProviderUnavailable(f"TikTokApi no está instalado: {exc}") from exc
 
@@ -55,10 +56,33 @@ class TikTokApiProvider:
 
         try:
             async with TikTokApi() as api:
+                async def page_factory(context):
+                    page = await context.new_page()
+                    await stealth_async(page)
+                    await page.goto(video.url, wait_until="domcontentloaded", timeout=30000)
+                    wait_for_load_state = page.wait_for_load_state
+
+                    async def wait_for_page(state=None, **kwargs):
+                        # TikTok keeps background requests open indefinitely.
+                        # TikTokApi waits for networkidle during session creation.
+                        if state == "networkidle":
+                            state = "domcontentloaded"
+                        return await wait_for_load_state(state, **kwargs)
+
+                    page.wait_for_load_state = wait_for_page
+                    return page
+
                 await api.create_sessions(
                     num_sessions=1,
                     sleep_after=3,
                     browser="chromium",
+                    starting_url=video.url,
+                    page_factory=page_factory,
+                    override_browser_args=[
+                        "--headless=new",
+                        "--disable-blink-features=AutomationControlled",
+                        "--disable-dev-shm-usage",
+                    ],
                     ms_tokens=[self._settings.ms_token] if self._settings.ms_token else None,
                     **self._session_kwargs(),
                 )
@@ -70,6 +94,11 @@ class TikTokApiProvider:
                             "TikTok devolvió respuesta vacía (bloqueo anti-bot). "
                             "Prueba con MS_TOKEN, desde IP residencial, un proxy, "
                             "o define APIFY_TOKEN para usar el respaldo."
+                        )
+                    if resp.get("status_code") != 0:
+                        raise ProviderUnavailable(
+                            f"TikTok rechazó la solicitud de comentarios "
+                            f"(status_code={resp.get('status_code')})"
                         )
                     return resp
 

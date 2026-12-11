@@ -75,3 +75,14 @@ def test_provider_failure_is_502_with_detail():
     r = client.get("/v1/comments", params={"url": VIDEO})
     assert r.status_code == 502
     assert "bloqueo simulado" in r.json()["error"]
+
+
+def test_download_saved_csv(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("EXPORTS_DIR", str(tmp_path))
+    name = "tiktok-comments-7717447722831187220.csv"
+    (tmp_path / name).write_text("id,text\n1,hola\n", encoding="utf-8")
+    response = client.get("/exports/7717447722831187220.csv")
+    assert response.status_code == 200
+    assert response.text == "id,text\n1,hola\n"
+    assert name in response.headers["content-disposition"]
+    assert client.get("/exports/123456.csv").status_code == 404

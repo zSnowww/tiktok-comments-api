@@ -3,16 +3,18 @@ services:
     build: .
     container_name: tiktok-comments-api
     restart: unless-stopped
-    # BIND_IP: 0.0.0.0 expone en toda la red local. Para solo tailnet+localhost,
-    # usa dos entradas o define BIND_IP con tu IP de Tailscale.
+    # Por defecto solo escucha en localhost; el túnel de Cloudflare conecta allí.
+    # Define BIND_IP en .env si necesitas otra interfaz.
     ports:
-      - "${BIND_IP:-0.0.0.0}:8087:8087"
+      - "${BIND_IP:-127.0.0.1}:8087:8087"
+    volumes:
+      - ./exports:/app/exports:ro
     environment:
-      # Descomenta lo que necesites (o usa un archivo .env junto a este compose):
-      # API_KEY: "pon-una-clave-larga"     # exige header X-API-Key
-      # MS_TOKEN: ""                       # cookie msToken de tiktok.com
-      # APIFY_TOKEN: ""                    # respaldo pago si TikTok bloquea tu IP
-      # TIKTOK_PROXY: "http://user:pass@host:puerto"
+      # Valores opcionales desde .env junto a este compose.
+      API_KEY: ${API_KEY:-}
+      MS_TOKEN: ${MS_TOKEN:-}
+      APIFY_TOKEN: ${APIFY_TOKEN:-}
+      TIKTOK_PROXY: ${TIKTOK_PROXY:-}
       MAX_COMMENTS_CAP: "50000"
       MAX_CONCURRENT_EXTRACTIONS: "2"
     # Cada extracción levanta un Chromium: límites para que no se coma el host.

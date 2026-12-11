@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 class Backend(StrEnum):
     AUTO = "auto"
+    TIKWM = "tikwm"
     TIKTOKAPI = "tiktokapi"
     APIFY = "apify"
 

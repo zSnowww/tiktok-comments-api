@@ -6,11 +6,14 @@ app con un provider falso, sin red ni navegador.
 from __future__ import annotations
 
 import logging
+import os
+import re
 import time
 import uuid
+from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 
 from .. import __version__
 from ..config import Settings
@@ -44,6 +47,16 @@ def create_app(
     app.state.settings = settings
     app.state.extraction = extraction
     app.state.jobs = JobService(extraction)
+
+    @app.get("/exports/{video_id}.csv", tags=["exports"])
+    async def download_export(video_id: str) -> FileResponse:
+        if not re.fullmatch(r"\d{6,}", video_id):
+            raise HTTPException(status_code=404)
+        filename = f"tiktok-comments-{video_id}.csv"
+        path = Path(os.getenv("EXPORTS_DIR", "/app/exports")) / filename
+        if not path.is_file():
+            raise HTTPException(status_code=404)
+        return FileResponse(path, media_type="text/csv; charset=utf-8", filename=filename)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):

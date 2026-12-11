@@ -75,3 +75,28 @@ def from_apify_row(row: dict, *, include_raw: bool = False) -> Comment:
         ),
         raw=row if include_raw else None,
     )
+
+
+def from_tikwm_raw(raw: dict, *, parent_id: str | None = None,
+                   include_raw: bool = False) -> Comment:
+    """Comentario del endpoint público de TikWM."""
+    user = raw.get("user") or {}
+    return Comment(
+        id=str(raw.get("id") or ""),
+        parent_id=parent_id,
+        text=raw.get("text") or "",
+        created_at=_from_unix(raw.get("create_time")),
+        create_time=raw.get("create_time"),
+        like_count=raw.get("digg_count", 0) or 0,
+        reply_count=raw.get("reply_total", 0) or 0,
+        is_pinned=bool(raw.get("is_pinned")),
+        author=Author(
+            username=user.get("unique_id"),
+            nickname=user.get("nickname"),
+            user_id=str(user.get("id") or ""),
+            sec_uid=user.get("sec_uid"),
+            verified=bool(user.get("verified")),
+            avatar_url=user.get("avatar"),
+        ),
+        raw=raw if include_raw else None,
+    )

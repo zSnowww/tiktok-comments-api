@@ -15,6 +15,7 @@ from ..domain.models import Backend, ExtractionRequest, ExtractionResult
 from ..providers.apify_provider import ApifyProvider
 from ..providers.base import CommentProvider, ProgressCallback
 from ..providers.tiktokapi_provider import TikTokApiProvider
+from ..providers.tikwm_provider import TikwmProvider
 from ..utils.urls import resolve_video_ref
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 def build_providers(settings: Settings) -> dict[str, CommentProvider]:
     """Registro de providers disponibles según la configuración."""
     providers: dict[str, CommentProvider] = {
+        TikwmProvider.name: TikwmProvider(settings),
         TikTokApiProvider.name: TikTokApiProvider(settings),
     }
     if settings.apify_token:
@@ -45,7 +47,7 @@ class ExtractionService:
 
     def _provider_order(self, backend: Backend) -> list[str]:
         if backend is Backend.AUTO:
-            order = [name for name in ("tiktokapi", "apify") if name in self._providers]
+            order = [name for name in ("tikwm", "tiktokapi", "apify") if name in self._providers]
         else:
             order = [backend.value] if backend.value in self._providers else []
         return order

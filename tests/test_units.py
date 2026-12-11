@@ -7,8 +7,10 @@ from tiktok_comments_api.config import Settings
 from tiktok_comments_api.domain.errors import ExtractionFailed, InvalidVideoReference
 from tiktok_comments_api.domain.models import Backend, ExtractionRequest
 from tiktok_comments_api.providers.normalizers import from_apify_row, from_tiktok_raw
+from tiktok_comments_api.providers.tikwm_provider import TikwmProvider
 from tiktok_comments_api.services.extraction import ExtractionService
 from tiktok_comments_api.utils.urls import resolve_video_ref
+from tiktok_comments_api.utils.urls import VideoRef
 
 
 def test_resolve_long_url_and_bare_id():
@@ -82,3 +84,31 @@ def test_settings_from_env(monkeypatch):
     assert settings.port == 9999
     assert settings.max_concurrent_extractions == 3
     assert settings.apify_actor == "clockworks~tiktok-comments-scraper"
+
+
+def test_tikwm_paginates_and_fetches_replies():
+    provider = TikwmProvider(Settings())
+    calls = []
+
+    async def fake_get(_client, path, params):
+        calls.append((path, params.copy()))
+        if path == "reply":
+            return {"comments": [{"id": "r1", "text": "respuesta", "user": {}}],
+                    "hasMore": False, "cursor": 1}
+        if params["cursor"] == 0:
+            return {"comments": [{"id": "c1", "text": "primero", "reply_total": 1,
+                                  "user": {"unique_id": "ana"}}],
+                    "total": 2, "hasMore": True, "cursor": 1}
+        return {"comments": [{"id": "c2", "text": "segundo", "user": {}}],
+                "total": 2, "hasMore": False, "cursor": 2}
+
+    provider._get = fake_get
+    result = asyncio.run(provider.fetch(
+        VideoRef("7717447722831187220", "https://www.tiktok.com/video/7717447722831187220"),
+        ExtractionRequest(video="7717447722831187220"),
+        progress=lambda _count, _total: None,
+    ))
+    assert [c.id for c in result.comments] == ["c1", "c2", "r1"]
+    assert result.comments[-1].parent_id == "c1"
+    assert result.total_reported_by_tiktok == 2
+    assert calls[-1][1]["video_id"] == "7717447722831187220"
