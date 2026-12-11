@@ -73,3 +73,12 @@ class _NamedFake(FakeProvider):
     def __init__(self, name: str):
         super().__init__()
         self.name = name
+
+
+def test_settings_from_env(monkeypatch):
+    monkeypatch.setenv("PORT", "9999")
+    monkeypatch.setenv("MAX_CONCURRENT_EXTRACTIONS", "3")
+    settings = Settings.from_env()
+    assert settings.port == 9999
+    assert settings.max_concurrent_extractions == 3
+    assert settings.apify_actor == "clockworks~tiktok-comments-scraper"

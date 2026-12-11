@@ -50,21 +50,21 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         settings = cls(
-            host=os.getenv("HOST", cls.host),
-            port=_env_int("PORT", cls.port),
+            host=os.getenv("HOST", "0.0.0.0"),
+            port=_env_int("PORT", 8087),
             api_key=os.getenv("API_KEY", "").strip(),
             ms_token=os.getenv("MS_TOKEN", "").strip(),
             apify_token=os.getenv("APIFY_TOKEN", "").strip(),
-            apify_actor=os.getenv("APIFY_ACTOR", cls.apify_actor).strip(),
+            apify_actor=os.getenv("APIFY_ACTOR", "clockworks~tiktok-comments-scraper").strip(),
             tiktok_proxy=os.getenv("TIKTOK_PROXY", "").strip(),
-            max_comments_cap=_env_int("MAX_COMMENTS_CAP", cls.max_comments_cap),
+            max_comments_cap=_env_int("MAX_COMMENTS_CAP", 50_000),
             max_concurrent_extractions=_env_int(
-                "MAX_CONCURRENT_EXTRACTIONS", cls.max_concurrent_extractions
+                "MAX_CONCURRENT_EXTRACTIONS", 2
             ),
             extraction_timeout_seconds=_env_int(
-                "EXTRACTION_TIMEOUT_SECONDS", cls.extraction_timeout_seconds
+                "EXTRACTION_TIMEOUT_SECONDS", 1800
             ),
-            log_level=os.getenv("LOG_LEVEL", cls.log_level).upper(),
+            log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )
         settings.validate()
         return settings
