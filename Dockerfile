@@ -10,14 +10,19 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# libatomic1: lo necesita el driver de Playwright antes de instalar deps.
-# El resto de librerías del navegador las pone `playwright install --with-deps`.
+# Capa de dependencias: solo se invalida si cambia pyproject.toml.
+# Se instala con un paquete stub para que hatchling resuelva las deps
+# sin copiar todavía el código fuente.
 COPY pyproject.toml README.md ./
-COPY src ./src
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 curl \
+ && mkdir -p src/tiktok_comments_api && touch src/tiktok_comments_api/__init__.py \
  && pip install . \
  && python -m playwright install --with-deps chromium \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* src
+
+# Capa de código: rebuild rápido en cada cambio.
+COPY src ./src
+RUN pip install --no-deps --force-reinstall .
 
 # Usuario sin privilegios: el navegador no corre como root.
 RUN useradd --create-home appuser && chown -R appuser:appuser /app "$PLAYWRIGHT_BROWSERS_PATH"
