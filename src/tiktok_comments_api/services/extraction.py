@@ -80,14 +80,27 @@ class ExtractionService:
                     continue
 
                 top_level = sum(1 for c in result.comments if not c.is_reply)
+                warnings = [f"{n}: {m}" for n, m in failures.items()]
+                if (result.total_reported_by_tiktok is not None
+                        and top_level < result.total_reported_by_tiktok
+                        and not request.max_comments):
+                    warnings.append(
+                        f"Solo se obtuvieron {top_level} de "
+                        f"{result.total_reported_by_tiktok} comentarios reportados"
+                    )
                 return ExtractionResult(
                     video_id=video.video_id,
                     url=video.url,
                     backend=name,
                     total_reported_by_tiktok=result.total_reported_by_tiktok,
-                    complete=not request.max_comments or top_level < request.max_comments,
+                    complete=(
+                        result.complete
+                        and (not request.max_comments or top_level < request.max_comments)
+                        and (result.total_reported_by_tiktok is None
+                             or top_level >= result.total_reported_by_tiktok)
+                    ),
                     took_seconds=round(time.monotonic() - started, 1),
-                    warnings=[f"{n}: {m}" for n, m in failures.items()],
+                    warnings=warnings,
                     comments=result.comments,
                 )
         raise ExtractionFailed(failures)

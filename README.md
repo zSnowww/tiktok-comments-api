@@ -68,6 +68,14 @@ Para publicar otro CSV, guárdalo como `exports/<video_id>.csv` en el servidor;
 la ruta `GET /exports/<video_id>.csv` lo sirve directamente. La carpeta
 `exports/` queda fuera de Git y de la imagen Docker.
 
+Las extracciones tienen un límite inicial de 6 solicitudes por IP y 30 en
+total por minuto; al superarlo la API responde `429` con `Retry-After`.
+En `abc`, el túnel es la única entrada al puerto de la API y
+`TRUST_CF_CONNECTING_IP=true` permite distinguir las IP de los clientes.
+Los jobs se guardan en `data/jobs.sqlite3` para conservar los resultados
+después de un reinicio. Los jobs interrumpidos se marcan como error.
+Como máximo quedan 10 jobs activos o esperando a la vez.
+
 ### Parámetros
 | Parámetro | Default | Qué hace |
 |---|---|---|
@@ -110,6 +118,11 @@ extraíble suele diferir (borrados, filtrados, retenidos por moderación).
 | `MAX_COMMENTS_CAP` | `50000` | Tope duro por extracción |
 | `MAX_CONCURRENT_EXTRACTIONS` | `2` | Chromium simultáneos (freno de RAM/ritmo) |
 | `EXTRACTION_TIMEOUT_SECONDS` | `1800` | Timeout total por extracción |
+| `RATE_LIMIT_PER_MINUTE` | `6` | Extracciones por IP durante 60 segundos |
+| `RATE_LIMIT_GLOBAL_PER_MINUTE` | `30` | Extracciones totales por proceso durante 60 segundos |
+| `TRUST_CF_CONNECTING_IP` | `false` | Usa la IP enviada por Cloudflare; actívalo solo si el túnel es la única entrada |
+| `JOB_DB_PATH` | — | SQLite para jobs; Docker usa `/app/data/jobs.sqlite3` |
+| `MAX_PENDING_JOBS` | `10` | Tope de jobs activos o en espera |
 
 ## Si TikTok te bloquea
 Error típico: *"respuesta vacía (bloqueo anti-bot)"*. En orden:

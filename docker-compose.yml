@@ -9,12 +9,18 @@ services:
       - "${BIND_IP:-127.0.0.1}:8087:8087"
     volumes:
       - ./exports:/app/exports:ro
+      - ./data:/app/data
     environment:
       # Valores opcionales desde .env junto a este compose.
       API_KEY: ${API_KEY:-}
       MS_TOKEN: ${MS_TOKEN:-}
       APIFY_TOKEN: ${APIFY_TOKEN:-}
       TIKTOK_PROXY: ${TIKTOK_PROXY:-}
+      TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-false}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-6}
+      RATE_LIMIT_GLOBAL_PER_MINUTE: ${RATE_LIMIT_GLOBAL_PER_MINUTE:-30}
+      JOB_DB_PATH: /app/data/jobs.sqlite3
+      MAX_PENDING_JOBS: ${MAX_PENDING_JOBS:-10}
       MAX_COMMENTS_CAP: "50000"
       MAX_CONCURRENT_EXTRACTIONS: "2"
     # Cada extracción levanta un Chromium: límites para que no se coma el host.

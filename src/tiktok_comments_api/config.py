@@ -45,6 +45,11 @@ class Settings:
     max_concurrent_extractions: int = 2
     # Timeout total por extracción (segundos).
     extraction_timeout_seconds: int = 1800
+    rate_limit_per_minute: int = 6
+    rate_limit_global_per_minute: int = 30
+    trust_cf_connecting_ip: bool = False
+    job_db_path: str = ""
+    max_pending_jobs: int = 10
     log_level: str = "INFO"
 
     @classmethod
@@ -64,6 +69,11 @@ class Settings:
             extraction_timeout_seconds=_env_int(
                 "EXTRACTION_TIMEOUT_SECONDS", 1800
             ),
+            rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 6),
+            rate_limit_global_per_minute=_env_int("RATE_LIMIT_GLOBAL_PER_MINUTE", 30),
+            trust_cf_connecting_ip=_env_bool("TRUST_CF_CONNECTING_IP"),
+            job_db_path=os.getenv("JOB_DB_PATH", "").strip(),
+            max_pending_jobs=_env_int("MAX_PENDING_JOBS", 10),
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         )
         settings.validate()
@@ -78,3 +88,7 @@ class Settings:
             raise ValueError("MAX_CONCURRENT_EXTRACTIONS debe ser >= 1")
         if self.extraction_timeout_seconds < 10:
             raise ValueError("EXTRACTION_TIMEOUT_SECONDS debe ser >= 10")
+        if self.rate_limit_per_minute < 1 or self.rate_limit_global_per_minute < 1:
+            raise ValueError("Los límites de solicitudes deben ser >= 1")
+        if self.max_pending_jobs < 1:
+            raise ValueError("MAX_PENDING_JOBS debe ser >= 1")

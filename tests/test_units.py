@@ -1,16 +1,26 @@
 import asyncio
 
+import httpx
 import pytest
 
 from conftest import FakeProvider
 from tiktok_comments_api.config import Settings
-from tiktok_comments_api.domain.errors import ExtractionFailed, InvalidVideoReference
-from tiktok_comments_api.domain.models import Backend, ExtractionRequest
+from tiktok_comments_api.domain.errors import (
+    ExtractionFailed,
+    InvalidVideoReference,
+    JobCapacityExceeded,
+)
+from tiktok_comments_api.domain.models import (
+    Backend,
+    ExtractionRequest,
+    ExtractionResult,
+    JobStatus,
+)
 from tiktok_comments_api.providers.normalizers import from_apify_row, from_tiktok_raw
 from tiktok_comments_api.providers.tikwm_provider import TikwmProvider
 from tiktok_comments_api.services.extraction import ExtractionService
-from tiktok_comments_api.utils.urls import resolve_video_ref
-from tiktok_comments_api.utils.urls import VideoRef
+from tiktok_comments_api.services.jobs import JobService, SQLiteJobStore
+from tiktok_comments_api.utils.urls import VideoRef, resolve_video_ref
 
 
 def test_resolve_long_url_and_bare_id():
@@ -112,3 +122,68 @@ def test_tikwm_paginates_and_fetches_replies():
     assert result.comments[-1].parent_id == "c1"
     assert result.total_reported_by_tiktok == 2
     assert calls[-1][1]["video_id"] == "7717447722831187220"
+
+
+def test_sqlite_jobs_survive_restart(tmp_path):
+    path = str(tmp_path / "jobs.sqlite3")
+    store = SQLiteJobStore(path)
+    job = store.create()
+    job.status = JobStatus.DONE
+    job.extracted = 7
+    job.result = ExtractionResult(video_id="123456", url="https://www.tiktok.com/video/123456",
+                                  backend="tikwm")
+    store.save(job)
+    restarted = SQLiteJobStore(path)
+    assert restarted.get(job.id).status is JobStatus.DONE
+    assert restarted.get(job.id).extracted == 7
+    assert restarted.get(job.id).result.video_id == "123456"
+
+    interrupted = restarted.create()
+    again = SQLiteJobStore(path)
+    assert again.get(interrupted.id).status is JobStatus.ERROR
+    assert "reinicio" in again.get(interrupted.id).error
+
+
+def test_tikwm_retries_http_429(monkeypatch):
+    attempts = 0
+
+    def respond(request):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"code": 0, "data": {"comments": []}})
+
+    async def no_wait(_delay):
+        return None
+
+    monkeypatch.setattr("tiktok_comments_api.providers.tikwm_provider.asyncio.sleep", no_wait)
+    provider = TikwmProvider(Settings())
+
+    async def run():
+        async with httpx.AsyncClient(
+            base_url="https://www.tikwm.com/api/comment/",
+            transport=httpx.MockTransport(respond),
+        ) as client:
+            return await provider._get(client, "list", {"url": "123456"})
+
+    assert asyncio.run(run()) == {"comments": []}
+    assert attempts == 2
+
+
+def test_async_job_queue_has_capacity_limit():
+    class SlowExtraction:
+        async def extract(self, _request, *, progress):
+            await asyncio.Event().wait()
+
+    async def run():
+        jobs = JobService(SlowExtraction(), max_pending_jobs=1)
+        request = ExtractionRequest(video="1234567890123")
+        jobs.start(request)
+        with pytest.raises(JobCapacityExceeded):
+            jobs.start(request)
+        for task in jobs._tasks:
+            task.cancel()
+        await asyncio.gather(*jobs._tasks, return_exceptions=True)
+
+    asyncio.run(run())

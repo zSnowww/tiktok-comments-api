@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
+import threading
+import time
 import uuid
+from pathlib import Path
 from typing import Protocol
 
-from ..domain.errors import JobNotFound
+from ..domain.errors import JobCapacityExceeded, JobNotFound
 from ..domain.models import ExtractionRequest, Job, JobStatus
 from .extraction import ExtractionService
 
@@ -55,13 +59,80 @@ class InMemoryJobStore:
         self._jobs[job.id] = job
 
 
+class SQLiteJobStore:
+    """Persist completed jobs across process and container restarts."""
+
+    def __init__(self, path: str, *, max_jobs: int = 200):
+        db_path = Path(path)
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._connection = sqlite3.connect(db_path, check_same_thread=False)
+        self._lock = threading.RLock()
+        self._max_jobs = max_jobs
+        with self._lock, self._connection:
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS jobs ("
+                "id TEXT PRIMARY KEY, created_at REAL NOT NULL, "
+                "status TEXT NOT NULL, payload TEXT NOT NULL)"
+            )
+            # An interrupted extraction cannot resume, but its status remains readable.
+            rows = self._connection.execute(
+                "SELECT id, payload FROM jobs WHERE status=?", (JobStatus.RUNNING.value,)
+            ).fetchall()
+            for job_id, payload in rows:
+                job = Job.model_validate_json(payload)
+                if job.status is JobStatus.RUNNING:
+                    job.status = JobStatus.ERROR
+                    job.error = "Extracción interrumpida por reinicio del servicio"
+                    self._connection.execute(
+                        "UPDATE jobs SET status=?, payload=? WHERE id=?",
+                        (job.status.value, job.model_dump_json(), job_id),
+                    )
+
+    def create(self) -> Job:
+        job = Job(id=uuid.uuid4().hex[:12])
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO jobs VALUES (?, ?, ?, ?)",
+                (job.id, time.time(), job.status.value, job.model_dump_json()),
+            )
+            count = self._connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            excess = count - self._max_jobs
+            if excess > 0:
+                self._connection.execute(
+                    "DELETE FROM jobs WHERE id IN ("
+                    "SELECT id FROM jobs WHERE status != ? ORDER BY created_at ASC LIMIT ?)",
+                    (JobStatus.RUNNING.value, excess),
+                )
+        return job
+
+    def get(self, job_id: str) -> Job:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT payload FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()
+        if row is None:
+            raise JobNotFound(f"job {job_id} no encontrado")
+        return Job.model_validate_json(row[0])
+
+    def save(self, job: Job) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "UPDATE jobs SET status=?, payload=? WHERE id=?",
+                (job.status.value, job.model_dump_json(), job.id),
+            )
+
+
 class JobService:
-    def __init__(self, extraction: ExtractionService, store: JobStore | None = None):
+    def __init__(self, extraction: ExtractionService, store: JobStore | None = None,
+                 *, max_pending_jobs: int = 10):
         self._extraction = extraction
         self._store = store or InMemoryJobStore()
         self._tasks: set[asyncio.Task] = set()
+        self._max_pending_jobs = max_pending_jobs
 
     def start(self, request: ExtractionRequest) -> Job:
+        if len(self._tasks) >= self._max_pending_jobs:
+            raise JobCapacityExceeded("Demasiados jobs activos; intenta más tarde")
         job = self._store.create()
         task = asyncio.create_task(self._run(job.id, request))
         self._tasks.add(task)

@@ -25,6 +25,7 @@ def test_extract_json(client):
     assert data["reply_count"] == 1
     assert data["comments"][0]["author"]["profile_url"] == "https://www.tiktok.com/@ana"
     assert data["comments"][2]["is_reply"] is True
+    assert data["complete"] is False  # el proveedor reportó 3 principales, entregó 2
 
 
 def test_extract_csv(client):
@@ -86,3 +87,23 @@ def test_download_saved_csv(client, tmp_path, monkeypatch):
     assert response.text == "id,text\n1,hola\n"
     assert name in response.headers["content-disposition"]
     assert client.get("/exports/123456.csv").status_code == 404
+
+
+def test_rate_limit_per_ip_and_global():
+    settings = Settings(
+        rate_limit_per_minute=2,
+        rate_limit_global_per_minute=3,
+        trust_cf_connecting_ip=True,
+    )
+    client = TestClient(create_app(settings, providers={"tiktokapi": FakeProvider()}))
+    url = "/v1/comments?video_id=6718335390845095173"
+    first = {"CF-Connecting-IP": "203.0.113.1"}
+    second = {"CF-Connecting-IP": "203.0.113.2"}
+    assert client.get(url, headers=first).status_code == 200
+    assert client.get(url, headers=first).status_code == 200
+    limited = client.get(url, headers=first)
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) >= 1
+    assert client.get(url, headers=second).status_code == 200
+    assert client.get(url, headers=second).status_code == 429
+    assert client.get("/health").status_code == 200

@@ -25,3 +25,7 @@ class ExtractionFailed(DomainError):
 
 class JobNotFound(DomainError):
     """El job pedido no existe. -> 404"""
+
+
+class JobCapacityExceeded(DomainError):
+    """Ya hay demasiados jobs activos. -> 429"""

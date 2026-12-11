@@ -21,6 +21,7 @@ ProgressCallback = Callable[[int, int | None], None]
 class ProviderResult:
     comments: list[Comment]
     total_reported_by_tiktok: int | None = None
+    complete: bool = True
 
 
 class CommentProvider(Protocol):

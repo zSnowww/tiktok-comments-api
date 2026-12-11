@@ -17,10 +17,16 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from .. import __version__
 from ..config import Settings
-from ..domain.errors import ExtractionFailed, InvalidVideoReference, JobNotFound
+from ..domain.errors import (
+    ExtractionFailed,
+    InvalidVideoReference,
+    JobCapacityExceeded,
+    JobNotFound,
+)
 from ..providers.base import CommentProvider
 from ..services.extraction import ExtractionService
-from ..services.jobs import JobService
+from ..services.jobs import JobService, SQLiteJobStore
+from .rate_limit import ExtractionRateLimiter
 from .routes import router
 
 logger = logging.getLogger(__name__)
@@ -46,7 +52,15 @@ def create_app(
     extraction = ExtractionService(settings, providers=providers)
     app.state.settings = settings
     app.state.extraction = extraction
-    app.state.jobs = JobService(extraction)
+    store = SQLiteJobStore(settings.job_db_path) if settings.job_db_path else None
+    app.state.jobs = JobService(
+        extraction, store=store, max_pending_jobs=settings.max_pending_jobs
+    )
+    limiter = ExtractionRateLimiter(
+        settings.rate_limit_per_minute,
+        settings.rate_limit_global_per_minute,
+        trust_cf_ip=settings.trust_cf_connecting_ip,
+    )
 
     @app.get("/exports/{video_id}.csv", tags=["exports"])
     async def download_export(video_id: str) -> FileResponse:
@@ -71,6 +85,18 @@ def create_app(
         )
         return response
 
+    @app.middleware("http")
+    async def limit_extractions(request: Request, call_next):
+        if request.url.path == "/v1/comments" and request.method in {"GET", "POST"}:
+            retry_after = await limiter.allow(request)
+            if retry_after:
+                return JSONResponse(
+                    status_code=429,
+                    content={"error": "Demasiadas extracciones; vuelve a intentar luego"},
+                    headers={"Retry-After": str(retry_after)},
+                )
+        return await call_next(request)
+
     @app.exception_handler(InvalidVideoReference)
     async def _invalid_video(_: Request, exc: InvalidVideoReference) -> JSONResponse:
         return JSONResponse(status_code=400, content={"error": str(exc)})
@@ -82,6 +108,12 @@ def create_app(
     @app.exception_handler(JobNotFound)
     async def _job_not_found(_: Request, exc: JobNotFound) -> JSONResponse:
         return JSONResponse(status_code=404, content={"error": str(exc)})
+
+    @app.exception_handler(JobCapacityExceeded)
+    async def _job_capacity(_: Request, exc: JobCapacityExceeded) -> JSONResponse:
+        return JSONResponse(
+            status_code=429, content={"error": str(exc)}, headers={"Retry-After": "10"}
+        )
 
     @app.exception_handler(ExtractionFailed)
     async def _extraction_failed(_: Request, exc: ExtractionFailed) -> JSONResponse:

@@ -28,6 +28,7 @@ class TikwmProvider:
 
     async def _get(self, client: httpx.AsyncClient, path: str, params: dict) -> dict:
         for attempt in range(4):
+            retry_delay = 0.0
             async with self._request_lock:
                 delay = _MIN_REQUEST_INTERVAL - (time.monotonic() - self._last_request)
                 if delay > 0:
@@ -36,10 +37,21 @@ class TikwmProvider:
                     response = await client.get(path, params=params)
                     response.raise_for_status()
                     payload = response.json()
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in {429, 502, 503, 504} or attempt == 3:
+                        raise ProviderUnavailable(f"TikWM no respondió: {exc}") from exc
+                    retry_after = exc.response.headers.get("Retry-After", "")
+                    retry_delay = (max(1.0, min(float(retry_after), 30))
+                                   if retry_after.isdecimal() else 1.5 * (attempt + 1))
+                    payload = None
                 except (httpx.HTTPError, ValueError) as exc:
                     raise ProviderUnavailable(f"TikWM no respondió: {exc}") from exc
                 finally:
                     self._last_request = time.monotonic()
+            if retry_delay:
+                await asyncio.sleep(retry_delay)
+                continue
+            assert payload is not None
             if payload.get("code") == 0 and isinstance(payload.get("data"), dict):
                 return payload["data"]
             message = str(payload.get("msg") or "respuesta inválida")
@@ -54,10 +66,11 @@ class TikwmProvider:
         *, parent_id: str | None, limit: int, include_raw: bool,
         seen: set[str], comments: list[Comment], progress: ProgressCallback,
         reported: int | None,
-    ) -> int | None:
+    ) -> tuple[int | None, bool]:
         cursor = 0
         empty_pages = 0
         added = 0
+        complete = False
         while added < limit:
             data = await self._get(
                 client, path,
@@ -77,6 +90,7 @@ class TikwmProvider:
                         break
             progress(len(comments), reported)
             if not data.get("hasMore"):
+                complete = True
                 break
             next_cursor = data.get("cursor")
             if next_cursor is None or next_cursor == cursor:
@@ -85,7 +99,7 @@ class TikwmProvider:
             if empty_pages >= 2:
                 break
             cursor = next_cursor
-        return reported
+        return reported, complete
 
     async def fetch(
         self, video: VideoRef, request: ExtractionRequest,
@@ -96,7 +110,7 @@ class TikwmProvider:
         limit = min(request.max_comments or self._settings.max_comments_cap,
                     self._settings.max_comments_cap)
         async with httpx.AsyncClient(base_url=_BASE_URL, timeout=30) as client:
-            reported = await self._pages(
+            reported, complete = await self._pages(
                 client, "list", {"url": video.video_id},
                 parent_id=None, limit=limit, include_raw=request.include_raw,
                 seen=seen, comments=comments, progress=progress, reported=None,
@@ -104,7 +118,7 @@ class TikwmProvider:
             if request.include_replies:
                 parents = [c for c in comments if c.reply_count > 0]
                 for parent in parents:
-                    await self._pages(
+                    _, replies_complete = await self._pages(
                         client, "reply",
                         {"video_id": video.video_id, "comment_id": parent.id},
                         parent_id=parent.id,
@@ -112,6 +126,9 @@ class TikwmProvider:
                         include_raw=request.include_raw, seen=seen, comments=comments,
                         progress=progress, reported=reported,
                     )
+                    complete = complete and replies_complete
         if not comments and reported:
             raise ProviderUnavailable("TikWM no entregó comentarios aunque reporta que existen")
-        return ProviderResult(comments=comments, total_reported_by_tiktok=reported)
+        return ProviderResult(
+            comments=comments, total_reported_by_tiktok=reported, complete=complete
+        )
