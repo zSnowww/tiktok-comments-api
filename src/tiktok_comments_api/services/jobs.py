@@ -146,7 +146,7 @@ class JobService:
         job = self._store.get(job_id)
 
         def progress(extracted: int, total: int | None) -> None:
-            job.extracted = extracted
+            job.extracted = max(job.extracted, extracted)
             job.total_reported_by_tiktok = total
             self._store.save(job)
 
