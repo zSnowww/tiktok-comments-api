@@ -21,11 +21,15 @@ tests, así la suite corre sin red ni navegador.
 
 | Provider | Costo | Cómo funciona | Cuándo falla |
 |---|---|---|---|
+| `browser` | gratis | Camoufox carga TikTok y captura las solicitudes firmadas que hace la página al desplazar comentarios y abrir respuestas | la interfaz puede no exponer todos los registros; `complete=false` |
+| `tikwm` | gratis | API pública de TikWM con paginación de comentarios y respuestas | límites o cambios del servicio externo |
 | `tiktokapi` | gratis | Chromium headless + librería TikTokApi, pagina el endpoint interno de comentarios y respuestas | IP de datacenter / ritmo alto -> respuesta vacía (anti-bot) |
-| `apify` | ~US$0.00125/comentario | Actor `clockworks/tiktok-comments-scraper` vía API | sin `APIFY_TOKEN`, saldo agotado |
+| `apify` | pago | Actor `clockworks/tiktok-comments-scraper` vía API | sin `APIFY_TOKEN`, saldo agotado |
 
-Con `backend=auto` se intenta en ese orden y el resultado incluye `warnings`
-con el motivo si hubo fallback. Agregar un provider nuevo es implementar el
+Con `backend=auto` se intenta en ese orden. Un resultado parcial permite probar
+el siguiente proveedor; se unen los registros por ID, conservando primero los
+datos obtenidos directamente de TikTok. El resultado
+incluye `warnings` con el motivo si hubo fallback. Agregar un provider nuevo es implementar el
 `Protocol` de `providers/base.py` y registrarlo en `build_providers`.
 
 No hay API oficial para esto: la Research API de TikTok es solo para
@@ -34,8 +38,8 @@ autorizaron la app.
 
 ## Escalado
 
-Estado actual: una instancia, jobs en memoria, semáforo de concurrencia
-(`MAX_CONCURRENT_EXTRACTIONS`, cada extracción gratis = un Chromium).
+Estado actual: una instancia, jobs persistidos en SQLite, semáforo de concurrencia
+(`MAX_CONCURRENT_EXTRACTIONS`, el proveedor `browser` levanta Camoufox).
 
 Ruta de crecimiento, en orden:
 

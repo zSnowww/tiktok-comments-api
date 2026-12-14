@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from .. import __version__
 from ..config import Settings
@@ -15,8 +15,14 @@ from ..services.jobs import JobService
 from ..utils.csv_export import result_to_csv
 from .deps import get_extraction, get_jobs, get_settings, require_api_key
 from .schemas import ExtractIn, OutputFormat, job_out, result_out
+from .web import dashboard
 
 router = APIRouter()
+
+
+@router.get("/app", response_class=HTMLResponse, tags=["web"])
+async def web_app() -> HTMLResponse:
+    return dashboard()
 
 
 @router.get("/", tags=["meta"])

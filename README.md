@@ -1,24 +1,25 @@
 # tiktok-comments-api
 
-API HTTP para extraer **todos los comentarios y respuestas** de un video público
+API HTTP para extraer comentarios y respuestas de un video público
 de TikTok, en JSON o CSV. FastAPI, arquitectura por capas, providers
 intercambiables. Detalle de diseño y ruta de escalado en
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Por qué no la API oficial
-TikTok no ofrece una API pública para leer comentarios de videos ajenos: la
-**Research API** es solo para investigadores académicos/sin fines de lucro
-aprobados, y la **Display/Business API** solo lee comentarios de cuentas que
-autorizaron tu app. Esto usa tres motores no oficiales:
+TikTok no ofrece acceso general sin aprobación a comentarios de videos ajenos.
+La **Research API** requiere acceso aprobado. Esta API usa cuatro motores:
 
-1. **`tikwm` (gratis, default)** — API pública de TikWM para comentarios y
-   respuestas. Tiene límite de frecuencia y puede cambiar sin aviso.
-2. **`tiktokapi` (gratis, respaldo)** — Chromium headless + librería
+1. **`browser` (gratis, propio, primero en `auto`)** — Camoufox abre la página
+   oficial de TikTok y captura las respuestas de sus solicitudes firmadas de
+   comentarios y respuestas. Pagina al desplazarse. Puede quedar parcial si
+   TikTok no muestra todos los comentarios al navegador.
+2. **`tikwm` (gratis, respaldo)** — API pública de TikWM. `auto` la prueba
+   cuando el navegador queda parcial y une los registros faltantes por ID.
+3. **`tiktokapi` (gratis, respaldo adicional)** — Chromium headless + librería
    [TikTokApi](https://github.com/davidteather/tiktok-api); pagina comentarios
    y respuestas hasta agotar. Funciona mejor desde IP residencial.
-3. **`apify` (respaldo pago)** — actor `clockworks/tiktok-comments-scraper`,
-   ~US$0.00125 por comentario. Solo si defines `APIFY_TOKEN`; con
-   `backend=auto` entra solo cuando el motor gratis es bloqueado.
+4. **`apify` (respaldo pago)** — actor `clockworks/tiktok-comments-scraper`.
+   Solo se activa si defines `APIFY_TOKEN`.
 
 > Extraer datos automatizadamente va contra los Términos de TikTok. Úsalo con
 > moderación, sobre videos públicos, y no publiques listas de comentaristas.
@@ -34,7 +35,7 @@ El archivo `.env` debe permanecer fuera del control de versiones.
 
 ## Desarrollo local
 ```bash
-make install     # venv + dependencias + Chromium de Playwright
+make install     # venv + dependencias + Chromium y Camoufox
 make dev         # uvicorn con reload en :8087, docs en /docs
 make test        # pytest (sin red: provider falso)
 make lint        # ruff
@@ -57,6 +58,7 @@ curl "http://localhost:8087/v1/jobs/<job_id>/result?format=csv" -o comentarios.c
 
 Acepta URL larga, link corto `vm.tiktok.com`/`vt.tiktok.com` o el ID numérico.
 Documentación interactiva en `/docs` (OpenAPI).
+Interfaz web para lanzar jobs y descargar resultados en [`/app`](https://tiktok.xmls.app/app).
 
 ### Despliegue público
 La instancia en `abc` está disponible en [tiktok.xmls.app](https://tiktok.xmls.app/docs)
@@ -83,7 +85,7 @@ Como máximo quedan 10 jobs activos o esperando a la vez.
 | `max_comments` | `0` | `0` = todos los principales que TikTok entregue |
 | `include_replies` | `true` | Trae también las respuestas de cada comentario |
 | `max_replies_per_comment` | `0` | `0` = todas las respuestas |
-| `backend` | `auto` | `auto` \| `tikwm` \| `tiktokapi` \| `apify` |
+| `backend` | `auto` | `auto` \| `browser` \| `tikwm` \| `tiktokapi` \| `apify` |
 | `format` | `json` | `json` \| `csv` |
 | `async` | `false` | Devuelve `job_id` y trabaja en segundo plano |
 | `include_raw` | `false` | Incluye el JSON crudo de TikTok en cada comentario |
@@ -103,8 +105,9 @@ Como máximo quedan 10 jobs activos o esperando a la vez.
   }]
 }
 ```
-`total_reported_by_tiktok` es el contador que muestra TikTok; lo realmente
-extraíble suele diferir (borrados, filtrados, retenidos por moderación).
+`total_reported_by_tiktok` es el contador que devuelve el proveedor; puede
+incluir respuestas y diferir de los registros accesibles. `complete=false`
+indica que la paginación o las respuestas quedaron parciales.
 
 ## Configuración (entorno)
 | Variable | Default | Para qué |
@@ -116,7 +119,7 @@ extraíble suele diferir (borrados, filtrados, retenidos por moderación).
 | `APIFY_TOKEN` | — | Activa el respaldo pago |
 | `TIKTOK_PROXY` | — | `http://user:pass@host:puerto` si tu IP está bloqueada |
 | `MAX_COMMENTS_CAP` | `50000` | Tope duro por extracción |
-| `MAX_CONCURRENT_EXTRACTIONS` | `2` | Chromium simultáneos (freno de RAM/ritmo) |
+| `MAX_CONCURRENT_EXTRACTIONS` | `2` | Navegadores simultáneos (freno de RAM/ritmo) |
 | `EXTRACTION_TIMEOUT_SECONDS` | `1800` | Timeout total por extracción |
 | `RATE_LIMIT_PER_MINUTE` | `6` | Extracciones por IP durante 60 segundos |
 | `RATE_LIMIT_GLOBAL_PER_MINUTE` | `30` | Extracciones totales por proceso durante 60 segundos |
@@ -136,7 +139,7 @@ Error típico: *"respuesta vacía (bloqueo anti-bot)"*. En orden:
 src/tiktok_comments_api/
   api/        rutas, esquemas HTTP, auth, factory de la app
   services/   orquestación (fallback, límites) y jobs
-  providers/  tikwm, tiktokapi y apify, tras un Protocol
+  providers/  browser, tikwm, tiktokapi y apify, tras un Protocol
   domain/     modelos y errores, sin dependencias externas
   utils/      resolución de URLs (anti-SSRF), export CSV
 tests/        unitarios + API con provider falso

@@ -25,7 +25,14 @@ def test_extract_json(client):
     assert data["reply_count"] == 1
     assert data["comments"][0]["author"]["profile_url"] == "https://www.tiktok.com/@ana"
     assert data["comments"][2]["is_reply"] is True
-    assert data["complete"] is False  # el proveedor reportó 3 principales, entregó 2
+    assert data["complete"] is True  # el total reportado incluye la respuesta
+
+
+def test_web_app(client):
+    response = client.get("/app")
+    assert response.status_code == 200
+    assert 'id="form"' in response.text
+    assert '/v1/comments' in response.text
 
 
 def test_extract_csv(client):

@@ -46,8 +46,8 @@ def create_app(
     app = FastAPI(
         title="TikTok Comments API",
         version=__version__,
-        description="Extrae todos los comentarios y respuestas de un video "
-                    "público de TikTok, en JSON o CSV.",
+        description="Extrae comentarios y respuestas de videos públicos de TikTok "
+                    "en JSON o CSV. La respuesta indica si la extracción quedó parcial.",
     )
     extraction = ExtractionService(settings, providers=providers)
     app.state.settings = settings

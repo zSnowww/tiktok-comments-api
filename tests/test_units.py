@@ -16,6 +16,8 @@ from tiktok_comments_api.domain.models import (
     ExtractionResult,
     JobStatus,
 )
+from tiktok_comments_api.providers.base import ProviderResult
+from tiktok_comments_api.providers.browser_provider import _Collector
 from tiktok_comments_api.providers.normalizers import from_apify_row, from_tiktok_raw
 from tiktok_comments_api.providers.tikwm_provider import TikwmProvider
 from tiktok_comments_api.services.extraction import ExtractionService
@@ -71,6 +73,51 @@ def test_fallback_to_second_provider():
     result = asyncio.run(service.extract(ExtractionRequest(video="1234567890123")))
     assert result.backend == "apify"
     assert result.warnings and "tiktokapi" in result.warnings[0]
+
+
+def test_browser_collector_deduplicates_and_assigns_reply_parent():
+    collector = _Collector("1234567890123", ExtractionRequest(video="1234567890123"),
+                           lambda n, t: None)
+
+    class Response:
+        def __init__(self, url, data):
+            self.url, self.data = url, data
+
+        async def json(self):
+            return self.data
+
+    top = Response("https://www.tiktok.com/api/comment/list/?aweme_id=1234567890123",
+                   {"status_code": 0, "total": 2, "has_more": 0,
+                    "comments": [{"cid": "c1", "text": "hola"}]})
+    reply = Response("https://www.tiktok.com/api/comment/list/reply/?comment_id=c1",
+                     {"status_code": 0, "comments": [{"cid": "r1", "text": "respuesta"}]})
+    asyncio.run(collector._consume(top, "/api/comment/list/"))
+    asyncio.run(collector._consume(top, "/api/comment/list/"))
+    asyncio.run(collector._consume(reply, "/api/comment/list/reply/"))
+    assert collector.top_count == 1
+    assert len(collector.comments) == 2
+    assert collector.comments["r1"].parent_id == "c1"
+
+
+def test_auto_keeps_more_complete_fallback_result():
+    class Partial:
+        name = "browser"
+
+        async def fetch(self, video, request, *, progress):
+            return ProviderResult([from_tiktok_raw({"cid": "c1"})], complete=False)
+
+    class Full:
+        name = "tikwm"
+
+        async def fetch(self, video, request, *, progress):
+            return ProviderResult([from_tiktok_raw({"cid": "c1"}),
+                                   from_tiktok_raw({"cid": "c2"})], complete=True)
+
+    service = ExtractionService(Settings(), providers={"browser": Partial(), "tikwm": Full()})
+    result = asyncio.run(service.extract(ExtractionRequest(video="1234567890123")))
+    assert result.backend == "browser+tikwm"
+    assert result.complete
+    assert len(result.comments) == 2
 
 
 def test_unavailable_backend_fails_cleanly():

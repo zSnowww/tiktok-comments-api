@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tiktok-comments-api"
-version = "0.2.0"
+version = "0.3.0"
 description = "API para extraer todos los comentarios y respuestas de un video público de TikTok"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,6 +14,8 @@ dependencies = [
     "pydantic>=2.9",
     "httpx>=0.27",
     "TikTokApi==7.3.6",
+    "camoufox==0.5.6",
+    "playwright==1.62.0",
 ]
 
 [project.optional-dependencies]

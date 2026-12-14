@@ -4,6 +4,8 @@ install:
 	python3 -m venv .venv
 	.venv/bin/pip install -e ".[dev]"
 	.venv/bin/python -m playwright install chromium
+	.venv/bin/python -m playwright install-deps firefox
+	.venv/bin/python -m camoufox fetch
 
 dev:
 	.venv/bin/uvicorn tiktok_comments_api.main:app --reload --port 8087

@@ -13,7 +13,8 @@ from ..config import Settings
 from ..domain.errors import ExtractionFailed, ProviderUnavailable
 from ..domain.models import Backend, ExtractionRequest, ExtractionResult
 from ..providers.apify_provider import ApifyProvider
-from ..providers.base import CommentProvider, ProgressCallback
+from ..providers.base import CommentProvider, ProgressCallback, ProviderResult
+from ..providers.browser_provider import BrowserProvider
 from ..providers.tiktokapi_provider import TikTokApiProvider
 from ..providers.tikwm_provider import TikwmProvider
 from ..utils.urls import resolve_video_ref
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 def build_providers(settings: Settings) -> dict[str, CommentProvider]:
     """Registro de providers disponibles según la configuración."""
     providers: dict[str, CommentProvider] = {
+        BrowserProvider.name: BrowserProvider(settings),
         TikwmProvider.name: TikwmProvider(settings),
         TikTokApiProvider.name: TikTokApiProvider(settings),
     }
@@ -47,7 +49,8 @@ class ExtractionService:
 
     def _provider_order(self, backend: Backend) -> list[str]:
         if backend is Backend.AUTO:
-            order = [name for name in ("tikwm", "tiktokapi", "apify") if name in self._providers]
+            order = [name for name in ("browser", "tikwm", "tiktokapi", "apify")
+                     if name in self._providers]
         else:
             order = [backend.value] if backend.value in self._providers else []
         return order
@@ -64,6 +67,8 @@ class ExtractionService:
 
         started = time.monotonic()
         failures: dict[str, str] = {}
+        combined: ProviderResult | None = None
+        used: list[str] = []
         async with self._semaphore:
             for name in order:
                 provider = self._providers[name]
@@ -79,28 +84,45 @@ class ExtractionService:
                     logger.warning("backend %s falló para %s: %s", name, video.video_id, exc)
                     continue
 
-                top_level = sum(1 for c in result.comments if not c.is_reply)
-                warnings = [f"{n}: {m}" for n, m in failures.items()]
-                if (result.total_reported_by_tiktok is not None
-                        and top_level < result.total_reported_by_tiktok
-                        and not request.max_comments):
-                    warnings.append(
-                        f"Solo se obtuvieron {top_level} de "
-                        f"{result.total_reported_by_tiktok} comentarios reportados"
+                if combined is None:
+                    combined = result
+                    used.append(name)
+                else:
+                    seen = {comment.id for comment in combined.comments}
+                    additions = [comment for comment in result.comments if comment.id not in seen]
+                    if additions:
+                        combined.comments.extend(additions)
+                        used.append(name)
+                    combined.complete = combined.complete or result.complete
+                    combined.total_reported_by_tiktok = (
+                        result.total_reported_by_tiktok
+                        or combined.total_reported_by_tiktok
                     )
-                return ExtractionResult(
-                    video_id=video.video_id,
-                    url=video.url,
-                    backend=name,
-                    total_reported_by_tiktok=result.total_reported_by_tiktok,
-                    complete=(
-                        result.complete
-                        and (not request.max_comments or top_level < request.max_comments)
-                        and (result.total_reported_by_tiktok is None
-                             or top_level >= result.total_reported_by_tiktok)
-                    ),
-                    took_seconds=round(time.monotonic() - started, 1),
-                    warnings=warnings,
-                    comments=result.comments,
+                if request.backend is not Backend.AUTO or result.complete:
+                    break
+                failures[name] = "extracción parcial; se probó el siguiente proveedor"
+        if combined is not None:
+            result = combined
+            name = "+".join(used)
+            top_level = sum(1 for c in result.comments if not c.is_reply)
+            warnings = [f"{n}: {m}" for n, m in failures.items() if n not in used]
+            if (result.total_reported_by_tiktok is not None
+                    and len(result.comments) < result.total_reported_by_tiktok
+                    and not request.max_comments):
+                warnings.append(
+                    f"Se obtuvieron {len(result.comments)} de "
+                    f"{result.total_reported_by_tiktok} comentarios reportados"
                 )
+            return ExtractionResult(
+                video_id=video.video_id,
+                url=video.url,
+                backend=name,
+                total_reported_by_tiktok=result.total_reported_by_tiktok,
+                complete=result.complete and (
+                    not request.max_comments or top_level < request.max_comments
+                ),
+                took_seconds=round(time.monotonic() - started, 1),
+                warnings=warnings,
+                comments=result.comments,
+            )
         raise ExtractionFailed(failures)

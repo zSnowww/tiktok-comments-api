@@ -18,16 +18,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 curl
  && mkdir -p src/tiktok_comments_api && touch src/tiktok_comments_api/__init__.py \
  && pip install . \
  && python -m playwright install --with-deps chromium \
+ && python -m playwright install-deps firefox \
  && rm -rf /var/lib/apt/lists/* src
-
-# Capa de código: rebuild rápido en cada cambio.
-COPY src ./src
-RUN pip install --no-deps --force-reinstall .
 
 # Usuario sin privilegios: el navegador no corre como root.
 RUN useradd --create-home appuser && chown -R appuser:appuser /app "$PLAYWRIGHT_BROWSERS_PATH"
 USER appuser
 ENV HOME=/home/appuser
+RUN python -m camoufox fetch
+
+# El navegador pesado queda en caché cuando solo cambia el código.
+USER root
+COPY src ./src
+RUN pip install --no-deps --force-reinstall .
+USER appuser
 
 EXPOSE 8087
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
