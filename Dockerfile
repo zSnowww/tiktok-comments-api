@@ -25,7 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 curl
 RUN useradd --create-home appuser && chown -R appuser:appuser /app "$PLAYWRIGHT_BROWSERS_PATH"
 USER appuser
 ENV HOME=/home/appuser
-RUN python -m camoufox fetch
+RUN python -m camoufox fetch official/159.0-beta.43
 
 # El navegador pesado queda en caché cuando solo cambia el código.
 USER root
